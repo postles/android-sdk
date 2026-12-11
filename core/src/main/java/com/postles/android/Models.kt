@@ -24,6 +24,7 @@ data class Config(
     val urlEndpoint: String,
     val inAppDelegate: InAppDelegate? = null,
     val isDebug: Boolean = false,
+    val inAppCacheMaxAgeMs: Long = Constants.IN_APP_CACHE_MAX_AGE_MS,
 )
 
 data class Identity(

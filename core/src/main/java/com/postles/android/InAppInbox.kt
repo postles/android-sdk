@@ -34,6 +34,7 @@ internal class InAppInbox(
     private val gson: Gson,
     private val fetchPage: suspend (cursor: String?) -> Result<Page<JsonObject>>,
     private val sendConsume: suspend (id: Long) -> Result<Unit>,
+    private val maxAgeMs: Long = Constants.IN_APP_CACHE_MAX_AGE_MS,
     private val now: () -> Long = System::currentTimeMillis,
 ) {
     private class Entry(val raw: JsonObject, val notification: PostlesNotification)
@@ -43,6 +44,9 @@ internal class InAppInbox(
     private var entries: MutableList<Entry> = mutableListOf()
     private var pending: MutableSet<Long> = mutableSetOf()
     private var fetchedAt: Long? = null
+
+    @Volatile
+    private var stale = false
 
     suspend fun fetchFirstPage(owner: String): Result<Page<PostlesNotification>> = locked {
         load(owner)
@@ -65,9 +69,13 @@ internal class InAppInbox(
 
     suspend fun notifications(owner: String, screen: String): Result<List<PostlesNotification>> = locked {
         load(owner)
-        val filledAt = fetchedAt
-        if (filledAt == null || now() - filledAt >= Constants.IN_APP_CACHE_MAX_AGE_MS) {
-            sync().onFailure { return@locked Result.failure(it) }
+        val age = fetchedAt?.let { now() - it }
+        if (stale || age == null || age < 0 || age >= maxAgeMs) {
+            stale = false
+            sync().onFailure {
+                stale = true
+                return@locked Result.failure(it)
+            }
         }
         val name = screen.normalizedScreen()
         val time = now()
@@ -94,6 +102,10 @@ internal class InAppInbox(
                 savePending()
             }
         }
+    }
+
+    fun markStale() {
+        stale = true
     }
 
     suspend fun claim(owner: String) = locked { load(owner) }

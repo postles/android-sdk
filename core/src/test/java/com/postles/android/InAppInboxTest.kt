@@ -33,7 +33,9 @@ class InAppInboxTest {
     private val consumeResults = ArrayDeque<Result<Unit>>()
     private val consumed = mutableListOf<Long>()
 
-    private val inbox = InAppInbox(
+    private val inbox = newInbox()
+
+    private fun newInbox(maxAgeMs: Long = Constants.IN_APP_CACHE_MAX_AGE_MS) = InAppInbox(
         store = store,
         gson = gson,
         fetchPage = { cursor ->
@@ -44,6 +46,7 @@ class InAppInboxTest {
             consumed += id
             consumeResults.removeFirstOrNull() ?: Result.success(Unit)
         },
+        maxAgeMs = maxAgeMs,
         now = { clock },
     )
 
@@ -111,6 +114,35 @@ class InAppInboxTest {
         assertNull(store.notifications)
         requests.clear()
         inbox.notifications(OWNER, "home")
+        assertEquals(listOf<String?>(null), requests)
+    }
+
+    @Test
+    fun staleMarkFetchesOnNextLookupWithinMaxAge() = runBlocking {
+        pages[null] = page(notification(1, listOf("home")))
+        inbox.notifications(OWNER, "home")
+        requests.clear()
+
+        inbox.markStale()
+        inbox.notifications(OWNER, "home")
+        inbox.notifications(OWNER, "home")
+
+        assertEquals(listOf<String?>(null), requests)
+    }
+
+    @Test
+    fun configuredMaxAgeDecidesWhenToFetch() = runBlocking {
+        val shortLived = newInbox(maxAgeMs = 60_000)
+        pages[null] = page(notification(1, listOf("home")))
+        shortLived.notifications(OWNER, "home")
+        requests.clear()
+
+        clock += 59_000
+        shortLived.notifications(OWNER, "home")
+        assertTrue(requests.isEmpty())
+
+        clock += 2_000
+        shortLived.notifications(OWNER, "home")
         assertEquals(listOf<String?>(null), requests)
     }
 

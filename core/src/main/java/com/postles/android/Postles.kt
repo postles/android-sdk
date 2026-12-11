@@ -54,12 +54,14 @@ open class Postles protected constructor(
         sendConsume = { id ->
             network.put<Unit>(path = "notifications/$id", body = currentAlias())
         },
+        maxAgeMs = config.inAppCacheMaxAgeMs,
     )
 
     private val inAppDelegate: InAppDelegate?
         get() = config.inAppDelegate
 
     init {
+        inbox.markStale()
         app.registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
                 override fun onActivityCreated(p0: Activity, p1: Bundle?) = Unit
@@ -75,9 +77,10 @@ open class Postles protected constructor(
                     if (p0 is AppCompatActivity) {
                         currentActivity = WeakReference(p0)
                         resumedActivities += 1
-                        if (inAppDelegate?.autoShow == true && needsForegroundCheck) {
+                        if (needsForegroundCheck) {
                             needsForegroundCheck = false
-                            showLatestNotificationIfNeeded()
+                            inbox.markStale()
+                            if (inAppDelegate?.autoShow == true) showLatestNotificationIfNeeded()
                         }
                     }
                 }
@@ -252,7 +255,7 @@ open class Postles protected constructor(
     }
 
     /**
-     * Returns cached notifications for a screen, fetching only when the cache is empty or older than 15 minutes
+     * Returns cached notifications for a screen, fetching first when the cache is empty, stale or past its max age
      */
     suspend fun getNotifications(screen: String): Result<List<PostlesNotification>> {
         if (externalId == null) return Result.failure(IllegalStateException(NOT_IDENTIFIED_IN_APP_MESSAGE))
@@ -573,6 +576,7 @@ open class Postles protected constructor(
      * @param bundle The payload from the push notification.
      */
     fun pushReceived(bundle: Bundle) {
+        if (isPostlesPush(bundle)) inbox.markStale()
         libraryScope.launch {
             val hasScreen = resumedActivities > 0
             if (isCheckMessagePush(bundle)) {
@@ -686,11 +690,12 @@ open class Postles protected constructor(
             apiKey: String,
             urlEndpoint: String,
             inAppDelegate: InAppDelegate? = null,
-            isDebug: Boolean = false
+            isDebug: Boolean = false,
+            inAppCacheMaxAgeMs: Long = Constants.IN_APP_CACHE_MAX_AGE_MS,
         ): Postles {
             require(apiKey.isNotEmpty())
             require(urlEndpoint.isNotEmpty())
-            return initialize(app, Config(apiKey, urlEndpoint, inAppDelegate, isDebug))
+            return initialize(app, Config(apiKey, urlEndpoint, inAppDelegate, isDebug, inAppCacheMaxAgeMs))
         }
 
         /**

@@ -165,7 +165,7 @@ override fun onResume() {
 ```
 To read the messages yourself, call `getNotifications(screen)`, which returns the unexpired, unread messages for that screen.
 
-The SDK keeps a copy of the user's unread messages on the device, so a screen lookup does not make a request. It refreshes that copy when it is older than 15 minutes and whenever `getNotifications()` or `showLatestNotification()` fetch. Consumed messages disappear right away, even offline; the SDK retries marking them read on the next fetch. `reset()` and identifying a different user clear the copy.
+The SDK keeps a copy of the user's unread messages on the device, so a screen lookup does not make a request. It refreshes that copy when it is older than 5 minutes, after the app launches or returns to the foreground, after any Postles push, and whenever `getNotifications()` or `showLatestNotification()` fetch. Pass `inAppCacheMaxAgeMs` to `initialize` to change the 5 minutes. Consumed messages disappear right away, even offline; the SDK retries marking them read on the next fetch. `reset()` and identifying a different user clear the copy.
 
 `getNotifications()` and `showLatestNotification()` without a screen still return and show every message, including ones limited to a screen.
 
