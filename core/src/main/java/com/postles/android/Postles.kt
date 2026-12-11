@@ -16,11 +16,13 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
+import com.google.gson.JsonObject
 import com.postles.android.network.NetworkManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.lang.ref.WeakReference
 import java.util.UUID
 
@@ -30,6 +32,10 @@ open class Postles protected constructor(
 ) {
 
     private var externalId: String? = null
+        set(value) {
+            field = value
+            libraryScope.launch { inbox.claim(cacheOwner()) }
+        }
     private var network: NetworkManager = NetworkManager(config)
     private val preferences: Preferences = Preferences(app)
     private val libraryScope: CoroutineScope = ProcessLifecycleOwner.get().lifecycleScope
@@ -39,6 +45,16 @@ open class Postles protected constructor(
     private var resumedActivities: Int = 0
     private var lastInAppFetch: Long = 0
     private val skipNotificationSet: MutableSet<Long> = mutableSetOf()
+    private val inbox = InAppInbox(
+        store = PersistentInboxStore(preferences, File(app.filesDir, "postles_in_app_cache.json")),
+        gson = network.gson,
+        fetchPage = { cursor ->
+            network.get<Page<JsonObject>>(path = "notifications", user = currentAlias(), cursor = cursor)
+        },
+        sendConsume = { id ->
+            network.put<Unit>(path = "notifications/$id", body = currentAlias())
+        },
+    )
 
     private val inAppDelegate: InAppDelegate?
         get() = config.inAppDelegate
@@ -169,6 +185,7 @@ open class Postles protected constructor(
     fun reset() {
         this.externalId = null
         preferences.anonymousId = null
+        libraryScope.launch { inbox.clear() }
     }
 
     /**
@@ -230,13 +247,15 @@ open class Postles protected constructor(
      * Returns a page of notifications
      */
     suspend fun getNotifications(): Result<Page<PostlesNotification>> =
-        network.get<Page<PostlesNotification>>(
-            path = "notifications" ,
-            user = Alias(
-                anonymousId = getOrAndOrSetAnonymousId(),
-                externalId = externalId
-            ),
-        )
+        inbox.fetchFirstPage(cacheOwner())
+
+    /**
+     * Returns cached notifications for a screen, fetching only when the cache is empty or older than 15 minutes
+     */
+    suspend fun getNotifications(screen: String): Result<List<PostlesNotification>> {
+        if (externalId == null) return Result.failure(IllegalStateException(NOT_IDENTIFIED_IN_APP_MESSAGE))
+        return inbox.notifications(cacheOwner(), screen)
+    }
 
     suspend fun getTopics(): Result<Page<Topic>> {
         val externalId = this.externalId
@@ -333,6 +352,34 @@ open class Postles protected constructor(
         fetchLatestNotification()
     }
 
+    /**
+     * Runs the InAppDelegate over the cached notifications for a screen; a SKIP moves to the next match
+     */
+    fun showLatestNotification(screen: String) {
+        libraryScope.launch {
+            try {
+                for (notification in getNotifications(screen).getOrThrow()) {
+                    if (skipNotificationSet.contains(notification.id)) continue
+                    when (inAppDelegate?.onNew(notification)) {
+                        InAppDisplayState.SHOW -> {
+                            present(notification, screen)
+                            return@launch
+                        }
+                        InAppDisplayState.CONSUME -> consume(notification, thenShowNext = false, screen = screen)
+                        InAppDisplayState.SKIP -> skipNotificationSet.add(notification.id)
+                        null -> {
+                            Log.d(LOG_TAG, "No InAppDelegate to decide on notification: ${notification.id}")
+                            return@launch
+                        }
+                    }
+                }
+            } catch (e: Exception) {
+                Log.e(LOG_TAG, "An unexpected error occurred in showLatestNotification", e)
+                inAppDelegate?.onError(e)
+            }
+        }
+    }
+
     private fun showLatestNotificationIfNeeded() {
         if (claimInAppFetch(force = false)) fetchLatestNotification()
     }
@@ -373,6 +420,10 @@ open class Postles protected constructor(
     suspend fun show(
         notification: PostlesNotification,
     ) {
+        present(notification, screen = null)
+    }
+
+    private suspend fun present(notification: PostlesNotification, screen: String?) {
         val shown = withContext(Dispatchers.Main) {
             val fragmentManager = currentActivity.get()?.supportFragmentManager
             if (fragmentManager == null) {
@@ -405,7 +456,7 @@ open class Postles protected constructor(
                     ) {
                         if (action == InAppAction.DISMISS) {
                             libraryScope.launch {
-                                consume(notification)
+                                consume(notification, thenShowNext = true, screen = screen)
                             }
                         }
                         inAppDelegate?.handle(action, context, notification)
@@ -424,7 +475,9 @@ open class Postles protected constructor(
             true
         }
 
-        if (shown && notification.content.readOnShow == true) consume(notification)
+        if (shown && notification.content.readOnShow == true) {
+            consume(notification, thenShowNext = screen == null, screen = screen)
+        }
     }
 
     /**
@@ -435,19 +488,22 @@ open class Postles protected constructor(
         notification: PostlesNotification,
         thenShowNext: Boolean = true,
     ) {
-        network.put<Unit>(
-            path = "notifications/${notification.id}",
-            body = Alias(
-                anonymousId = getOrAndOrSetAnonymousId(),
-                externalId = externalId,
-            )
-        ).onSuccess {
+        consume(notification, thenShowNext, screen = null)
+    }
+
+    private suspend fun consume(
+        notification: PostlesNotification,
+        thenShowNext: Boolean,
+        screen: String?,
+    ) {
+        val result = inbox.consume(cacheOwner(), notification.id).onSuccess {
             Log.i(LOG_TAG, "Notification ${notification.id} consumed successfully (via DialogFragment flow).")
-            if (thenShowNext) showLatestNotification()
         }.onFailure { error ->
             Log.e(LOG_TAG, "Failed to consume notification ${notification.id}", error)
             inAppDelegate?.onError(error)
         }
+        if (!thenShowNext) return
+        if (screen != null) showLatestNotification(screen) else if (result.isSuccess) showLatestNotification()
     }
 
     /**
@@ -596,6 +652,13 @@ open class Postles protected constructor(
             preferences.anonymousId = this
         }
 
+    private fun currentAlias(): Alias = Alias(
+        anonymousId = getOrAndOrSetAnonymousId(),
+        externalId = externalId
+    )
+
+    private fun cacheOwner(): String = "${getOrAndOrSetAnonymousId()}:${externalId.orEmpty()}"
+
     private fun currentUser(externalId: String): Alias = Alias(
         anonymousId = getOrAndOrSetAnonymousId(),
         externalId = externalId
@@ -605,6 +668,8 @@ open class Postles protected constructor(
         private const val LOG_TAG = "Postles"
         private const val NOT_IDENTIFIED_MESSAGE =
             "A user must be identified (via identify) before managing topic preferences"
+        private const val NOT_IDENTIFIED_IN_APP_MESSAGE =
+            "A user must be identified (via identify) before reading in-app notifications"
 
         /**
          * Initialize the library with the required API key and URL endpoint

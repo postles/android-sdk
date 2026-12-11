@@ -1,5 +1,6 @@
 package com.postles.android.network
 
+import com.google.gson.JsonArray
 import com.google.gson.JsonDeserializationContext
 import com.google.gson.JsonDeserializer
 import com.google.gson.JsonElement
@@ -15,6 +16,7 @@ class NotificationContentDeserializer : JsonDeserializer<NotificationContent> {
     companion object {
         private const val KEY_CUSTOM = "custom"
         private const val KEY_CONTEXT = "context"
+        private const val KEY_SCREENS = "screens"
     }
 
     override fun deserialize(
@@ -38,6 +40,10 @@ class NotificationContentDeserializer : JsonDeserializer<NotificationContent> {
 
         if (contextJsonObject != null) {
             contentJson.add(KEY_CONTEXT, contextJsonObject.flatten())
+        }
+
+        if (contentJson.get(KEY_SCREENS)?.isJsonArray != true) {
+            contentJson.add(KEY_SCREENS, JsonArray())
         }
 
         val concreteType: Class<out NotificationContent> = when {

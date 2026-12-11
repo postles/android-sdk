@@ -20,10 +20,10 @@ class Preferences(context: Context) {
 
     private val manager: SharedPreferences = PreferenceManager.getDefaultSharedPreferences(context)
 
-    private fun getString(key: String, default: String? = null): String? =
+    internal fun getString(key: String, default: String? = null): String? =
         manager.getString(key, default)
 
-    private fun setString(key: String, value: String?) {
+    internal fun setString(key: String, value: String?) {
         manager.edit().putString(key, value).apply()
     }
 }

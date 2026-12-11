@@ -155,6 +155,20 @@ override fun onMessageReceived(remoteMessage: RemoteMessage) {
 ```
 Silent check pushes sent by Postles always trigger a check, since that is their only job.
 
+#### Messages for a screen
+A template can be limited to named screens, such as `home`. Call `showLatestNotification(screen)` when that screen appears and the SDK runs your `InAppDelegate` over the messages for it. Names are not case sensitive, and messages with no screens are not shown by this call.
+```kotlin
+override fun onResume() {
+    super.onResume()
+    analytics.showLatestNotification(screen = "home")
+}
+```
+To read the messages yourself, call `getNotifications(screen)`, which returns the unexpired, unread messages for that screen.
+
+The SDK keeps a copy of the user's unread messages on the device, so a screen lookup does not make a request. It refreshes that copy when it is older than 15 minutes and whenever `getNotifications()` or `showLatestNotification()` fetch. Consumed messages disappear right away, even offline; the SDK retries marking them read on the next fetch. `reset()` and identifying a different user clear the copy.
+
+`getNotifications()` and `showLatestNotification()` without a screen still return and show every message, including ones limited to a screen.
+
 ### Deeplink Navigation
 To allow for click tracking links in emails can be click-wrapped in a Postles url that then needs to be unwrapped for navigation purposes. For information on setting this up on your platform, please see our [deeplink documentation](https://docs.postles.com/advanced/deeplinking).
 

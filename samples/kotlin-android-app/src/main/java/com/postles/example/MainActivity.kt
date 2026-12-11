@@ -49,6 +49,10 @@ class MainActivity : AppCompatActivity() {
             properties = mapOf("property" to true)
         )
 
+        findViewById<Button>(R.id.home_messages_button).setOnClickListener {
+            analytics.showLatestNotification(screen = "home")
+        }
+
         findViewById<Button>(R.id.notifications_button).setOnClickListener {
             val areNotificationsEnabled =
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {

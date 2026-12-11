@@ -118,6 +118,7 @@ data class Device(
 
 data class Page<T>(
     val results: List<T>,
+    @SerializedName(value = "next_cursor", alternate = ["nextCursor"])
     val nextCursor: String?
 )
 
@@ -260,6 +261,7 @@ interface NotificationContent : Parcelable {
     val readOnShow: Boolean?
     val custom: Map<String, Any>?
     val context: Map<String, String>?
+    val screens: List<String>
 }
 
 @Parcelize
@@ -269,6 +271,7 @@ data class BannerNotification(
     override val readOnShow: Boolean? = null,
     override val custom: Map<String, String>? = null,
     override val context: Map<String, String>? = null,
+    override val screens: List<String> = emptyList(),
 ) : NotificationContent
 
 @Parcelize
@@ -279,6 +282,7 @@ data class AlertNotification(
     override val readOnShow: Boolean? = null,
     override val custom: Map<String, String>? = null,
     override val context: Map<String, String>? = null,
+    override val screens: List<String> = emptyList(),
 ) : NotificationContent
 
 @Parcelize
@@ -288,7 +292,8 @@ data class HtmlNotification(
     val html: String,
     override val readOnShow: Boolean? = null,
     override val custom: Map<String, String>? = null,
-    override val context: Map<String, String>? = null
+    override val context: Map<String, String>? = null,
+    override val screens: List<String> = emptyList(),
 ) : NotificationContent
 
 @Parcelize
