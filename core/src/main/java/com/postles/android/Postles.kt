@@ -246,8 +246,10 @@ open class Postles protected constructor(
     /**
      * Returns a page of notifications
      */
-    suspend fun getNotifications(): Result<Page<PostlesNotification>> =
-        inbox.fetchFirstPage(cacheOwner())
+    suspend fun getNotifications(): Result<Page<PostlesNotification>> {
+        if (externalId == null) return Result.failure(IllegalStateException(NOT_IDENTIFIED_IN_APP_MESSAGE))
+        return inbox.fetchFirstPage(cacheOwner())
+    }
 
     /**
      * Returns cached notifications for a screen, fetching only when the cache is empty or older than 15 minutes
