@@ -14,7 +14,6 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.tasks.OnCompleteListener
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.launch
-import java.util.*
 
 class MainActivity : AppCompatActivity() {
 
@@ -31,7 +30,7 @@ class MainActivity : AppCompatActivity() {
 
         lifecycleScope.launch {
             analytics.identify(
-                id = UUID.randomUUID().toString(),
+                id = SAMPLE_USER_ID,
                 email = "email@example.app",
                 traits = mapOf(
                     "first_name" to "John",
@@ -106,5 +105,6 @@ class MainActivity : AppCompatActivity() {
 
     companion object {
         private const val LOG_TAG = "Postles"
+        private const val SAMPLE_USER_ID = "android-sample-user"
     }
 }
