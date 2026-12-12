@@ -10,6 +10,7 @@ import com.postles.android.Config
 import com.postles.android.NotificationContent
 import com.postles.android.PostlesNotification
 import com.postles.android.PostlesException
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -49,10 +50,14 @@ class NetworkManager(
         path: String,
         user: Alias,
         useBaseUri: Boolean = true,
+        cursor: String? = null,
     ): Result<T> {
         requireNotNull(user.externalId)
 
-        val url = if (useBaseUri) URL("${config.urlEndpoint}/api/client/$path") else URL(path)
+        val base = if (useBaseUri) "${config.urlEndpoint}/api/client/$path" else path
+        val url = base.toHttpUrl().newBuilder()
+            .apply { cursor?.let { addQueryParameter("cursor", it) } }
+            .build()
         val request = Request.Builder()
             .url(url)
             .get()
