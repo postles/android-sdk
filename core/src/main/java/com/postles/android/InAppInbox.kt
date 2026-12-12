@@ -46,7 +46,7 @@ internal class InAppInbox(
     private var fetchedAt: Long? = null
 
     @Volatile
-    private var stale = false
+    internal var stale = false
 
     suspend fun fetchFirstPage(owner: String): Result<Page<PostlesNotification>> = locked {
         load(owner)

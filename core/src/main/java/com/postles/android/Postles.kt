@@ -45,7 +45,7 @@ open class Postles protected constructor(
     private var resumedActivities: Int = 0
     private var lastInAppFetch: Long = 0
     private val skipNotificationSet: MutableSet<Long> = mutableSetOf()
-    private val inbox = InAppInbox(
+    internal val inbox = InAppInbox(
         store = PersistentInboxStore(preferences, File(app.filesDir, "postles_in_app_cache.json")),
         gson = network.gson,
         fetchPage = { cursor ->

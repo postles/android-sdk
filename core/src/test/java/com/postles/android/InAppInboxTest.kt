@@ -118,20 +118,7 @@ class InAppInboxTest {
     }
 
     @Test
-    fun staleMarkFetchesOnNextLookupWithinMaxAge() = runBlocking {
-        pages[null] = page(notification(1, listOf("home")))
-        inbox.notifications(OWNER, "home")
-        requests.clear()
-
-        inbox.markStale()
-        inbox.notifications(OWNER, "home")
-        inbox.notifications(OWNER, "home")
-
-        assertEquals(listOf<String?>(null), requests)
-    }
-
-    @Test
-    fun configuredMaxAgeDecidesWhenToFetch() = runBlocking {
+    fun fetchesPastConfiguredMaxAgeOrAfterStaleMark() = runBlocking {
         val shortLived = newInbox(maxAgeMs = 60_000)
         pages[null] = page(notification(1, listOf("home")))
         shortLived.notifications(OWNER, "home")
@@ -144,6 +131,11 @@ class InAppInboxTest {
         clock += 2_000
         shortLived.notifications(OWNER, "home")
         assertEquals(listOf<String?>(null), requests)
+
+        shortLived.markStale()
+        shortLived.notifications(OWNER, "home")
+        shortLived.notifications(OWNER, "home")
+        assertEquals(listOf<String?>(null, null), requests)
     }
 
     @Test
