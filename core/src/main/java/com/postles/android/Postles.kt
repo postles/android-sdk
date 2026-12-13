@@ -31,6 +31,8 @@ open class Postles protected constructor(
     val config: Config
 ) {
 
+    // A custom setter would otherwise clash with the public setExternalId on the JVM
+    @set:JvmName("assignExternalId")
     private var externalId: String? = null
         set(value) {
             field = value
