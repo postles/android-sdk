@@ -167,7 +167,9 @@ To read the messages yourself, call `getNotifications(screen)`, which returns th
 
 The SDK keeps a copy of the user's unread messages on the device, so a screen lookup does not make a request. It refreshes that copy when it is older than 5 minutes, after the app launches or returns to the foreground, after any Postles push, and whenever `getNotifications()` or `showLatestNotification()` fetch. Pass `inAppCacheMaxAgeMs` to `initialize` to change the 5 minutes. Consumed messages disappear right away, even offline; the SDK retries marking them read on the next fetch. `reset()` and identifying a different user clear the copy.
 
-`getNotifications()` and `showLatestNotification()` without a screen still return and show every message, including ones limited to a screen.
+`getNotifications()` and `showLatestNotification()` without a screen still return and offer every message, including ones limited to a screen. To keep a limited message on its own screens, return `SKIP` from `onNew` when `notification.content.screens` does not include the current one. That does not stop `showLatestNotification(screen)` from offering it later: a skip is only remembered by checks without a screen.
+
+A check never replaces a message that is already open. The message it would have shown stays unread for a later check. Calling `show(notification)` yourself still replaces the open one.
 
 ### Deeplink Navigation
 To allow for click tracking links in emails can be click-wrapped in a Postles url that then needs to be unwrapped for navigation purposes. For information on setting this up on your platform, please see our [deeplink documentation](https://docs.postles.com/advanced/deeplinking).

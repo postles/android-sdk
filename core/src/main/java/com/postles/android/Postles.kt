@@ -353,6 +353,9 @@ open class Postles protected constructor(
 
     /**
      * Fetches the latest notifications and processes them based on the InAppDelegate's response.
+     *
+     * A SKIP moves to the next notification, and these checks don't offer the skipped one again until the app restarts.
+     * A check never replaces a notification that is already open.
      */
     fun showLatestNotification() {
         claimInAppFetch(force = true)
@@ -360,20 +363,23 @@ open class Postles protected constructor(
     }
 
     /**
-     * Runs the InAppDelegate over the cached notifications for a screen; a SKIP moves to the next match
+     * Runs the InAppDelegate over the cached notifications for a screen
+     *
+     * A SKIP moves to the next match and is not remembered: every call offers all of the screen's unread notifications,
+     * including ones skipped by [showLatestNotification] without a screen.
+     * A check never replaces a notification that is already open.
      */
     fun showLatestNotification(screen: String) {
         libraryScope.launch {
             try {
                 for (notification in getNotifications(screen).getOrThrow()) {
-                    if (skipNotificationSet.contains(notification.id)) continue
                     when (inAppDelegate?.onNew(notification)) {
                         InAppDisplayState.SHOW -> {
-                            present(notification, screen)
+                            present(notification, screen, replaceOpen = false)
                             return@launch
                         }
                         InAppDisplayState.CONSUME -> consume(notification, thenShowNext = false, screen = screen)
-                        InAppDisplayState.SKIP -> skipNotificationSet.add(notification.id)
+                        InAppDisplayState.SKIP -> continue
                         null -> {
                             Log.d(LOG_TAG, "No InAppDelegate to decide on notification: ${notification.id}")
                             return@launch
@@ -402,17 +408,23 @@ open class Postles protected constructor(
     private fun fetchLatestNotification() {
         libraryScope.launch {
             try {
-                val firstNotification = getNotifications().getOrThrow().results.firstOrNull {
-                    !skipNotificationSet.contains(it.id)
-                } ?: return@launch
-                when (inAppDelegate?.onNew(firstNotification)) {
-                    InAppDisplayState.SHOW -> show(firstNotification)
-                    InAppDisplayState.CONSUME -> consume(firstNotification)
-                    InAppDisplayState.SKIP -> {
-                        skipNotificationSet.add(firstNotification.id)
-                        showLatestNotification()
+                for (notification in getNotifications().getOrThrow().results) {
+                    if (skipNotificationSet.contains(notification.id)) continue
+                    when (inAppDelegate?.onNew(notification)) {
+                        InAppDisplayState.SHOW -> {
+                            present(notification, screen = null, replaceOpen = false)
+                            return@launch
+                        }
+                        InAppDisplayState.CONSUME -> {
+                            consume(notification)
+                            return@launch
+                        }
+                        InAppDisplayState.SKIP -> skipNotificationSet.add(notification.id)
+                        null -> {
+                            Log.d(LOG_TAG, "No InAppDelegate to decide on notification: ${notification.id}")
+                            return@launch
+                        }
                     }
-                    null -> Log.d(LOG_TAG, "No InAppDelegate to decide on notification: ${firstNotification.id}")
                 }
             } catch (e: Exception) {
                 Log.e(LOG_TAG, "An unexpected error occurred in showLatestNotification", e)
@@ -427,10 +439,10 @@ open class Postles protected constructor(
     suspend fun show(
         notification: PostlesNotification,
     ) {
-        present(notification, screen = null)
+        present(notification, screen = null, replaceOpen = true)
     }
 
-    private suspend fun present(notification: PostlesNotification, screen: String?) {
+    private suspend fun present(notification: PostlesNotification, screen: String?, replaceOpen: Boolean) {
         val shown = withContext(Dispatchers.Main) {
             val fragmentManager = currentActivity.get()?.supportFragmentManager
             if (fragmentManager == null) {
@@ -442,6 +454,10 @@ open class Postles protected constructor(
 
             val existingDialog = fragmentManager.findFragmentByTag(InAppDialogFragment.DIALOG_TAG) as? DialogFragment
             if (existingDialog != null) {
+                if (!replaceOpen) {
+                    Log.d(LOG_TAG, "Leaving the open InAppDialogFragment up instead of showing: ${notification.id}")
+                    return@withContext false
+                }
                 Log.d(LOG_TAG, "Dismissing existing InAppDialogFragment.")
                 existingDialog.dismissAllowingStateLoss()
             }
