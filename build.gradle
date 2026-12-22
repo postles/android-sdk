@@ -13,7 +13,6 @@ buildscript {
 }
 
 plugins {
-    id "io.snyk.gradle.plugin.snykplugin" version "0.7.0"
     id 'maven-publish'
 }
 

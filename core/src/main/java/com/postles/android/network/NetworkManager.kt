@@ -10,7 +10,8 @@ import com.postles.android.Config
 import com.postles.android.NotificationContent
 import com.postles.android.PostlesNotification
 import com.postles.android.PostlesException
-import okhttp3.HttpUrl.Companion.toHttpUrl
+import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -34,6 +35,7 @@ class NetworkManager(
     private val httpLoggingInterceptor: HttpLoggingInterceptor
         get() {
             val interceptor = HttpLoggingInterceptor()
+            interceptor.redactHeader("Authorization")
             interceptor.level = if (config.isDebug) {
                 HttpLoggingInterceptor.Level.BODY
             } else {
@@ -49,24 +51,25 @@ class NetworkManager(
     internal suspend inline fun <reified T> get(
         path: String,
         user: Alias,
-        useBaseUri: Boolean = true,
         cursor: String? = null,
     ): Result<T> {
-        requireNotNull(user.externalId)
-
-        val base = if (useBaseUri) "${config.urlEndpoint}/api/client/$path" else path
-        val url = base.toHttpUrl().newBuilder()
-            .apply { cursor?.let { addQueryParameter("cursor", it) } }
-            .build()
+        val url = "${config.urlEndpoint}/api/client/$path".toHttpUrlOrNull()
+            ?.newBuilder()
+            ?.apply { cursor?.let { addQueryParameter("cursor", it) } }
+            ?.build()
+            ?: return Result.failure(IllegalArgumentException("Invalid URL endpoint"))
         val request = Request.Builder()
             .url(url)
             .get()
             .addHeaders(config)
             .addHeader("x-anonymous-id", user.anonymousId)
-            .addHeader("x-external-id", user.externalId)
+            .apply { user.externalId?.let { addHeader("x-external-id", it) } }
             .build()
         return execute(request)
     }
+
+    internal suspend fun click(url: HttpUrl): Result<Unit> =
+        execute(Request.Builder().url(url).get().build())
 
     internal suspend inline fun <reified T> put(
         path: String,
