@@ -33,8 +33,8 @@ class InAppDialogFragment : DialogFragment() {
 
     private val webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-            val url = request?.url ?: return false
-            Log.d(DIALOG_TAG, "WebView trying to load URL: $url")
+            if (request == null || !request.hasGesture() || !request.isForMainFrame) return true
+            val url = request.url
 
             if (url.scheme == Constants.POSTLES_KEY || url.scheme == Constants.LEGACY_PARCELVOY_KEY) {
                 when (url.host) { // e.g., postles://dismiss, postles://custom
@@ -117,7 +117,9 @@ class InAppDialogFragment : DialogFragment() {
         val webViewContainer = rootView.findViewById<ViewGroup>(R.id.webview_container)
         webView = WebView(requireContext()).apply {
             settings.javaScriptEnabled = true
-            settings.domStorageEnabled = true
+            settings.allowFileAccess = false
+            settings.allowContentAccess = false
+            settings.setSupportMultipleWindows(false)
             setBackgroundColor(Color.TRANSPARENT)
             addJavascriptInterface(WebAppInterface(), "PostlesJSBridge")
         }
@@ -132,8 +134,7 @@ class InAppDialogFragment : DialogFragment() {
         webView?.webViewClient = webViewClient
         when (val content = notification?.content) {
             is HtmlNotification -> {
-                // baseURL can be null, or set to a dummy file:// URL if you have local assets to resolve
-                webView?.loadDataWithBaseURL(null, content.html, "text/html", "UTF-8", null)
+                webView?.loadDataWithBaseURL(BLANK_URL, content.html, "text/html", "UTF-8", BLANK_URL)
             }
             else -> {
                 Log.e(DIALOG_TAG, "Notification content is not HTML. Cannot display in WebView.")
@@ -187,8 +188,6 @@ class InAppDialogFragment : DialogFragment() {
     inner class WebAppInterface {
         @JavascriptInterface
         fun postMessage(actionName: String, jsonPayload: String?) {
-            Log.d(DIALOG_TAG, "JSBridge received: $actionName with payload: $jsonPayload")
-
             val action = InAppAction.entries.find { it.name.equals(actionName, ignoreCase = true) }
             if (action == null) {
                 Log.w(DIALOG_TAG, "Unknown action from JSBridge: $actionName")
@@ -207,7 +206,7 @@ class InAppDialogFragment : DialogFragment() {
                         emptyMap()
                     }
 
-                    activity?.runOnUiThread {
+                    runOnUiThreadIfBlank {
                         processAction(InAppAction.CUSTOM, body)
                     }
                 }
@@ -215,10 +214,10 @@ class InAppDialogFragment : DialogFragment() {
             }
 
             when (action) {
-                InAppAction.DISMISS -> activity?.runOnUiThread {
+                InAppAction.DISMISS -> runOnUiThreadIfBlank {
                     processAction(InAppAction.DISMISS)
                 }
-                InAppAction.CUSTOM -> activity?.runOnUiThread {
+                InAppAction.CUSTOM -> runOnUiThreadIfBlank {
                     val body: Map<String, Any> = if (!jsonPayload.isNullOrEmpty()) {
                         try {
                             val type = object : TypeToken<Map<String, Any>>() {}.type
@@ -236,8 +235,13 @@ class InAppDialogFragment : DialogFragment() {
         }
     }
 
+    private fun runOnUiThreadIfBlank(block: () -> Unit) {
+        activity?.runOnUiThread {
+            if (webView?.url == BLANK_URL) block()
+        }
+    }
+
     private fun processAction(action: InAppAction, body: Map<String, Any> = emptyMap()) {
-        Log.d(DIALOG_TAG, "Processing action: $action with body: $body")
         val notification = notification
         if (notification != null) {
             delegate?.handle(action, body, notification)
@@ -255,6 +259,7 @@ class InAppDialogFragment : DialogFragment() {
     companion object {
         const val DIALOG_TAG = "PostlesInAppDialog"
         private const val ARG_NOTIFICATION = "arg_notification"
+        private const val BLANK_URL = "about:blank"
 
         fun newInstance(
             notification: PostlesNotification,

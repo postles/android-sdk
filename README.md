@@ -11,7 +11,7 @@ Installing the Postles Android SDK will provide you with user identification, de
 In your **build.gradle** add:
 ```
 dependencies {
-    implementation 'com.github.postles:android-sdk:1.4.0'
+    implementation 'com.github.postles:android-sdk:1.5.0'
 }
 ```
 
@@ -192,6 +192,19 @@ override fun onNewIntent(intent: Intent?) {
 ```
 
 Postles links will now be automatically read and opened in your application.
+
+The SDK only treats a link as a Postles link when it uses `https` and its host and port match the `urlEndpoint` you initialized with. Recording the click sends no API key or user ids.
+
+The SDK opens or returns the destination in the link's `r` parameter only when it uses `https`. To allow a custom scheme, such as `myapp://` links into your own app, list it in `allowedSchemes`:
+```kotlin
+val analytics = Postles.initialize(
+    app = application,
+    apiKey = YOUR_API_KEY,
+    urlEndpoint = YOUR_URL_ENDPOINT,
+    allowedSchemes = setOf("myapp"),
+)
+```
+Any other destination is ignored: `handle` returns `false` and `getUriRedirect` returns `null`. Destinations open as browsable links, so the activity that handles a custom scheme needs `android.intent.category.BROWSABLE` in its `intent-filter`.
 
 ## Example
 

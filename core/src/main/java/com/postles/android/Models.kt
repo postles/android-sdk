@@ -25,6 +25,7 @@ data class Config(
     val inAppDelegate: InAppDelegate? = null,
     val isDebug: Boolean = false,
     val inAppCacheMaxAgeMs: Long = Constants.IN_APP_CACHE_MAX_AGE_MS,
+    val allowedSchemes: Set<String> = emptySet(),
 )
 
 data class Identity(

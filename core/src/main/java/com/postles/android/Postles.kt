@@ -18,10 +18,12 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.lifecycleScope
 import com.google.gson.JsonObject
 import com.postles.android.network.NetworkManager
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.io.File
 import java.lang.ref.WeakReference
 import java.util.UUID
@@ -40,7 +42,13 @@ open class Postles protected constructor(
         }
     private var network: NetworkManager = NetworkManager(config)
     private val preferences: Preferences = Preferences(app)
-    private val libraryScope: CoroutineScope = ProcessLifecycleOwner.get().lifecycleScope
+    private val libraryScope: CoroutineScope = CoroutineScope(
+        ProcessLifecycleOwner.get().lifecycleScope.coroutineContext +
+            CoroutineExceptionHandler { _, error ->
+                Log.e(LOG_TAG, "Unexpected error in Postles", error)
+                config.inAppDelegate?.onError(error)
+            }
+    )
 
     private var currentActivity: WeakReference<AppCompatActivity?> = WeakReference(null)
     private var needsForegroundCheck: Boolean = true
@@ -48,7 +56,7 @@ open class Postles protected constructor(
     private var lastInAppFetch: Long = 0
     private val skipNotificationSet: MutableSet<Long> = mutableSetOf()
     internal val inbox = InAppInbox(
-        store = PersistentInboxStore(preferences, File(app.filesDir, "postles_in_app_cache.json")),
+        store = PersistentInboxStore(preferences, File(app.noBackupFilesDir, IN_APP_CACHE_FILE)),
         gson = network.gson,
         fetchPage = { cursor ->
             network.get<Page<JsonObject>>(path = "notifications", user = currentAlias(), cursor = cursor)
@@ -63,6 +71,7 @@ open class Postles protected constructor(
         get() = config.inAppDelegate
 
     init {
+        libraryScope.launch(Dispatchers.IO) { File(app.filesDir, IN_APP_CACHE_FILE).delete() }
         inbox.markStale()
         app.registerActivityLifecycleCallbacks(
             object : ActivityLifecycleCallbacks {
@@ -559,26 +568,7 @@ open class Postles protected constructor(
      * @return True if the link was handled, false otherwise.
      */
     fun handle(universalLink: Uri): Boolean {
-        if (!isPostlesDeepLink(universalLink)) {
-            return false
-        }
-        val redirectUrl = universalLink.getQueryParameter("r")?.toUri() ?: return false
-
-        // Run the URL so that the redirect events get triggered at API
-        libraryScope.launch {
-            // Assuming 'network.get' is a suspend function for making GET requests.
-            // Replace with your actual network call implementation.
-            network.get<Unit>(
-                path = universalLink.toString(),
-                useBaseUri = false, // Assuming the universalLink is a full URL
-                user = Alias( // Replace with your actual User/Alias structure
-                    anonymousId = getOrAndOrSetAnonymousId(),
-                    externalId = externalId
-                )
-            )
-        }
-
-        // Manually redirect to the URL included in the parameter
+        val redirectUrl = trackRedirect(universalLink) ?: return false
         openUrl(redirectUrl)
         return true
     }
@@ -610,18 +600,16 @@ open class Postles protected constructor(
         }
     }
 
-    /**
-     * Helper function to open a URL using an Intent.
-     */
     private fun openUrl(url: Uri) {
         try {
             val intent = Intent(Intent.ACTION_VIEW, url).apply {
-                // Add FLAG_ACTIVITY_NEW_TASK if you are calling this from a non-Activity context.
+                addCategory(Intent.CATEGORY_BROWSABLE)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                selector = null
             }
             currentActivity.get()!!.startActivity(intent)
         } catch (e: Exception) {
-            Log.e(LOG_TAG, "Error opening URL: $url", e)
+            Log.e(LOG_TAG, "Error opening redirect", e)
             inAppDelegate?.onError(e)
         }
     }
@@ -637,29 +625,31 @@ open class Postles protected constructor(
      *
      * @param universalLink The URL that the app is trying to open
      */
-    fun getUriRedirect(universalLink: Uri): Uri? {
-        if (!isPostlesDeepLink(universalLink)) return null
-        val redirect = universalLink.getQueryParameter("r") ?: return null
-
-        /// Run the URL so that the redirect events get triggered at API
-        libraryScope.launch {
-            network.get<Unit>(
-                path = universalLink.toString(),
-                useBaseUri = false,
-                user = Alias(
-                    anonymousId = getOrAndOrSetAnonymousId(),
-                    externalId = externalId
-                ),
-            )
-        }
-
-        /// Return the URI included in the parameter
-        return redirect.toUri()
-    }
+    fun getUriRedirect(universalLink: Uri): Uri? = trackRedirect(universalLink)
 
     fun isPostlesDeepLink(uri: Uri): Boolean {
-        uri.getQueryParameter("r") ?: return false
-        return uri.path?.endsWith("/c") == true || uri.path?.contains("/c/") == true
+        if (uri.getQueryParameter("r") == null) return false
+        if (uri.path?.endsWith("/c") != true && uri.path?.contains("/c/") != true) return false
+        val link = uri.toString().toHttpUrlOrNull() ?: return false
+        val endpoint = config.urlEndpoint.toHttpUrlOrNull() ?: return false
+        return link.isHttps && link.host == endpoint.host && link.port == endpoint.port
+    }
+
+    private fun trackRedirect(universalLink: Uri): Uri? {
+        if (!isPostlesDeepLink(universalLink)) return null
+        val redirect = universalLink.getQueryParameter("r")?.toUri() ?: return null
+        if (!isAllowedRedirect(redirect)) {
+            Log.w(LOG_TAG, "Ignoring a redirect whose scheme is not https or in allowedSchemes")
+            return null
+        }
+        val link = universalLink.toString().toHttpUrlOrNull() ?: return null
+        libraryScope.launch { network.click(link) }
+        return redirect
+    }
+
+    private fun isAllowedRedirect(redirect: Uri): Boolean {
+        val scheme = redirect.scheme?.lowercase() ?: return false
+        return scheme == "https" || config.allowedSchemes.any { it.equals(scheme, ignoreCase = true) }
     }
 
     private suspend fun postEvent(events: List<Event>, retries: Int = 3) {
@@ -690,6 +680,7 @@ open class Postles protected constructor(
 
     companion object {
         private const val LOG_TAG = "Postles"
+        private const val IN_APP_CACHE_FILE = "postles_in_app_cache.json"
         private const val NOT_IDENTIFIED_MESSAGE =
             "A user must be identified (via identify) before managing topic preferences"
         private const val NOT_IDENTIFIED_IN_APP_MESSAGE =
@@ -710,10 +701,14 @@ open class Postles protected constructor(
             inAppDelegate: InAppDelegate? = null,
             isDebug: Boolean = false,
             inAppCacheMaxAgeMs: Long = Constants.IN_APP_CACHE_MAX_AGE_MS,
+            allowedSchemes: Set<String> = emptySet(),
         ): Postles {
             require(apiKey.isNotEmpty())
             require(urlEndpoint.isNotEmpty())
-            return initialize(app, Config(apiKey, urlEndpoint, inAppDelegate, isDebug, inAppCacheMaxAgeMs))
+            return initialize(
+                app,
+                Config(apiKey, urlEndpoint, inAppDelegate, isDebug, inAppCacheMaxAgeMs, allowedSchemes),
+            )
         }
 
         /**
